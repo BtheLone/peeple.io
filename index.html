@@ -1,0 +1,354 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Peeple — Play with people</title>
+  <style>
+    :root{--bg:#0b0b0c;--panel:#121214;--muted:#9b9b9b;--accent:#6ee7b7}
+    body{margin:0;background:linear-gradient(180deg,#070707,#0f0f11);font-family:Inter, Arial, sans-serif;color:#fff}
+    header{padding:18px 20px;border-bottom:1px solid rgba(255,255,255,0.03);display:flex;align-items:center;gap:14px}
+    header h1{margin:0;font-size:20px}
+    .wrap{display:grid;grid-template-columns:320px 1fr 300px;gap:18px;padding:18px}
+    .panel{background:var(--panel);border-radius:10px;padding:12px;box-shadow:0 6px 18px rgba(0,0,0,0.6)}
+    label{display:block;font-size:13px;color:var(--muted);margin-top:8px}
+    input,button,select,textarea{width:100%;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:#fff;font-size:14px}
+    button{cursor:pointer;background:linear-gradient(90deg,var(--accent),#38bdf8);color:#06211a;border:none;padding:10px}
+    .groups-list{max-height:320px;overflow:auto;margin-top:8px}
+    .group-row{display:flex;justify-content:space-between;align-items:center;padding:8px;border-radius:8px;background:rgba(0,0,0,0.12);margin:6px 0}
+    .chat{display:flex;flex-direction:column;height:70vh}
+    .messages{flex:1;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);padding:12px;border-radius:8px;overflow:auto}
+    .msg{margin-bottom:8px}
+    .msg .meta{font-size:12px;color:var(--muted)}
+    .send{display:flex;gap:8px;margin-top:10px}
+    .leader{max-height:60vh;overflow:auto}
+    .small{font-size:13px;color:var(--muted)}
+    .title{font-weight:700;margin-bottom:8px}
+    .notice{font-size:13px;color:#ffdede;background:rgba(255,0,0,0.06);padding:8px;border-radius:6px;margin-top:8px}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Peeple</h1>
+    <div class="small">Create groups, set a password, chat in realtime, leaderboard of biggest groups</div>
+  </header>
+
+  <div class="wrap">
+    <!-- LEFT: create/join -->
+    <div class="panel">
+      <div class="title">Create Group</div>
+      <label>Group name</label>
+      <input id="createName" placeholder="e.g. Chill Zone" />
+      <label>Password (choose something for other people to join)</label>
+      <input id="createPassword" type="password" placeholder="group password" />
+      <button id="createBtn">Create Group</button>
+
+      <div style="height:12px"></div>
+      <div class="title">Join Group</div>
+      <label>Pick a group</label>
+      <div id="groupsContainer" class="groups-list small">Loading groups…</div>
+      <label>Or enter group ID (folder name)</label>
+      <input id="joinId" placeholder="group id (exact)" />
+      <label>Password</label>
+      <input id="joinPassword" type="password" />
+      <button id="joinBtn">Join Group</button>
+
+      <div class="notice" id="instructions">
+        Tip: Group ID is generated at creation (you can copy it). Anyone who knows the ID & password can join.
+      </div>
+    </div>
+
+    <!-- CENTER: chat -->
+    <div class="panel chat" id="chatPanel" style="display:none">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div>
+          <div id="currentGroupName" style="font-weight:700"></div>
+          <div class="small" id="currentGroupId"></div>
+        </div>
+        <div class="small">You: <span id="myNameDisplay"></span></div>
+      </div>
+
+      <div class="messages" id="messages"></div>
+
+      <div class="send">
+        <input id="messageInput" placeholder="Type a message..." />
+        <button id="sendBtn">Send</button>
+        <button id="leaveBtn" style="width:90px;background:#ff7a7a">Leave</button>
+      </div>
+    </div>
+
+    <!-- RIGHT: leaderboard -->
+    <div class="panel">
+      <div class="title">Leaderboard (most people online)</div>
+      <div id="leaderboard" class="leader small">Loading...</div>
+
+      <div style="height:12px"></div>
+      <div class="title">My Groups (created)</div>
+      <div id="myGroups" class="small">—</div>
+    </div>
+  </div>
+
+  <!-- Firebase SDKs (compat for easy copy/paste) -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-database-compat.js"></script>
+
+  <script>
+  // ====== PASTE YOUR FIREBASE CONFIG HERE ======
+  // Replace the object below with your Firebase project's config from console.
+  const firebaseConfig = {
+    apiKey: "AIzaSyDY05r-JDBa4hFnaLJxFzwpFnvzrI5sh3s",
+    authDomain: "peeple-ae9d6.firebaseapp.com",
+    databaseURL: "https://peeple-ae9d6-default-rtdb.firebaseio.com",
+    projectId: "peeple-ae9d6",
+    storageBucket: "peeple-ae9d6.firebasestorage.app",
+    messagingSenderId: "950850001789",
+    appId: "1:950850001789:web:eca0e9b9b56170ce0f4a14"
+  };
+  // =============================================
+
+  // init firebase
+  firebase.initializeApp(firebaseConfig);
+  const auth = firebase.auth();
+  const db = firebase.database();
+
+  // Utility: SHA-256 hash for password (returns hex)
+  async function hashTextHex(text){
+    const enc = new TextEncoder();
+    const data = enc.encode(text || "");
+    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map(b => b.toString(16).padStart(2,'0')).join('');
+  }
+
+  // UI refs
+  const createName = document.getElementById('createName');
+  const createPassword = document.getElementById('createPassword');
+  const createBtn = document.getElementById('createBtn');
+  const groupsContainer = document.getElementById('groupsContainer');
+  const joinId = document.getElementById('joinId');
+  const joinPassword = document.getElementById('joinPassword');
+  const joinBtn = document.getElementById('joinBtn');
+  const chatPanel = document.getElementById('chatPanel');
+  const currentGroupName = document.getElementById('currentGroupName');
+  const currentGroupId = document.getElementById('currentGroupId');
+  const messagesEl = document.getElementById('messages');
+  const messageInput = document.getElementById('messageInput');
+  const sendBtn = document.getElementById('sendBtn');
+  const leaveBtn = document.getElementById('leaveBtn');
+  const leaderboard = document.getElementById('leaderboard');
+  const myGroupsEl = document.getElementById('myGroups');
+  const myNameDisplay = document.getElementById('myNameDisplay');
+
+  // State
+  let currentUser = null;
+  let currentGroup = null; // { id, name }
+  let messagesRef = null;
+  let presenceRef = null;
+  let groupsListener = null;
+  let presenceListeners = {};
+
+  // Sign in anonymously
+  auth.signInAnonymously().catch(console.error);
+  auth.onAuthStateChanged(user => {
+    if (!user) return;
+    currentUser = user;
+    myNameDisplay.textContent = 'Anonymous-' + user.uid.slice(0,6);
+    loadGroups();
+    listenLeaderboard();
+  });
+
+  // Create group
+  createBtn.addEventListener('click', async () => {
+    const name = (createName.value || "").trim();
+    const pw = createPassword.value || "";
+    if (!name) return alert('Enter a group name');
+    const id = name.toLowerCase().replace(/\s+/g,'-') + '-' + Math.random().toString(36).slice(2,7);
+    const pwHash = await hashTextHex(pw);
+    // group object
+    const groupRef = db.ref('groups/' + id);
+    await groupRef.set({
+      name: name,
+      passwordHash: pwHash,
+      creator: currentUser.uid,
+      createdAt: Date.now()
+    });
+    // track created groups client-side
+    const myCreated = JSON.parse(localStorage.getItem('peeple_my_created')||'[]');
+    myCreated.push({id,name});
+    localStorage.setItem('peeple_my_created', JSON.stringify(myCreated));
+    updateMyGroups();
+    alert('Group created! ID: ' + id + ' — Copy that ID to share.');
+    loadGroups(); // refresh
+  });
+
+  // Load all groups (list)
+  function loadGroups(){
+    groupsContainer.innerHTML = 'Loading groups...';
+    const ref = db.ref('groups');
+    if (groupsListener) groupsListener.off();
+    groupsListener = ref;
+    ref.on('value', snapshot => {
+      const val = snapshot.val() || {};
+      groupsContainer.innerHTML = '';
+      const keys = Object.keys(val).reverse();
+      if (!keys.length) groupsContainer.innerHTML = '<div class="small">No groups yet. Create one!</div>';
+      keys.forEach(k => {
+        const g = val[k];
+        const div = document.createElement('div');
+        div.className = 'group-row';
+        div.innerHTML = `<div>${g.name}<div style="font-size:12px;color:var(--muted)">${k}</div></div>
+                         <div style="display:flex;gap:6px">
+                           <button data-id="${k}" class="quickJoin">Join</button>
+                         </div>`;
+        groupsContainer.appendChild(div);
+      });
+      // hook join buttons
+      document.querySelectorAll('.quickJoin').forEach(b=>{
+        b.addEventListener('click', ()=> {
+          joinId.value = b.dataset.id;
+          joinPassword.focus();
+        });
+      });
+    });
+    updateMyGroups();
+  }
+
+  // Update my created groups box
+  function updateMyGroups(){
+    const arr = JSON.parse(localStorage.getItem('peeple_my_created')||'[]');
+    if (!arr.length) { myGroupsEl.textContent = 'No groups created by you yet.'; return; }
+    myGroupsEl.innerHTML = arr.map(a=>`<div style="margin-bottom:6px"><b>${a.name}</b><div class="small">${a.id}</div></div>`).join('');
+  }
+
+  // Join group
+  joinBtn.addEventListener('click', async () => {
+    const id = (joinId.value || "").trim();
+    if (!id) return alert('Enter a group id to join');
+    const pw = joinPassword.value || '';
+    const groupSnap = await db.ref('groups/' + id).once('value');
+    if (!groupSnap.exists()) return alert('Group not found');
+    const data = groupSnap.val();
+    const pwHash = await hashTextHex(pw);
+    if (data.passwordHash !== pwHash) return alert('Incorrect password');
+    // success -> open chat
+    openGroup(id, data.name);
+  });
+
+  // Open a group: setup presence, messages listener
+  async function openGroup(id, name){
+    // leave old
+    leaveCurrentGroup();
+
+    currentGroup = {id,name};
+    chatPanel.style.display='flex';
+    currentGroupName.textContent = name;
+    currentGroupId.textContent = id;
+    messagesEl.innerHTML = '';
+    // presence: set node presence/{groupId}/{uid}
+    const uid = currentUser.uid;
+    const presencePath = 'presence/' + id + '/' + uid;
+    presenceRef = db.ref(presencePath);
+    await presenceRef.set({
+      name: myNameDisplay.textContent,
+      ts: Date.now()
+    });
+    presenceRef.onDisconnect().remove(); // remove when user closes tab
+    // messages
+    messagesRef = db.ref('messages/' + id);
+    messagesRef.off();
+    messagesRef.limitToLast(200).on('child_added', snap=>{
+      const m = snap.val();
+      appendMessage(m);
+    });
+    // listen for presence changes to update leaderboard and active count
+    const presRef = db.ref('presence/' + id);
+    presRef.on('value', s=>{
+      const count = s.exists() ? Object.keys(s.val()).length : 0;
+      currentGroupName.textContent = name + ' — ' + count + ' online';
+      listenLeaderboard(); // update global board too
+    });
+    // scroll down safety
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  // Append message DOM
+  function appendMessage(m){
+    const div = document.createElement('div');
+    div.className = 'msg';
+    const time = new Date(m.ts).toLocaleTimeString();
+    div.innerHTML = `<div><b>${escapeHtml(m.name||'anon')}</b> <span class="meta">[${time}]</span></div>
+                     <div>${escapeHtml(m.text)}</div>`;
+    messagesEl.appendChild(div);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  // Send message
+  sendBtn.addEventListener('click', sendMessage);
+  messageInput.addEventListener('keydown', (e)=>{ if (e.key==='Enter') sendMessage(); });
+  async function sendMessage(){
+    if (!currentGroup) return alert('Join a group first');
+    const text = (messageInput.value || '').trim();
+    if (!text) return;
+    const payload = {
+      text, ts: Date.now(),
+      uid: currentUser.uid,
+      name: myNameDisplay.textContent
+    };
+    await db.ref('messages/' + currentGroup.id).push(payload);
+    messageInput.value = '';
+  }
+
+  // Leave
+  leaveBtn.addEventListener('click', ()=> {
+    if (confirm('Leave this group?')) leaveCurrentGroup();
+  });
+  function leaveCurrentGroup(){
+    if (!currentGroup) return;
+    // remove presence node and remove listeners
+    if (presenceRef) {
+      presenceRef.remove().catch(()=>{});
+      presenceRef = null;
+    }
+    if (messagesRef) { messagesRef.off(); messagesRef = null; }
+    currentGroup = null;
+    chatPanel.style.display = 'none';
+    currentGroupName.textContent = '';
+    currentGroupId.textContent = '';
+    messagesEl.innerHTML = '';
+    listenLeaderboard();
+  }
+
+  // Leaderboard: reads presence children counts for each group
+  function listenLeaderboard(){
+    db.ref('groups').once('value').then(snap=>{
+      const groups = snap.val() || {};
+      const arr = Object.keys(groups).map(id => ({ id, name: groups[id].name }));
+      if (!arr.length) { leaderboard.innerHTML = '<div class="small">No groups yet</div>'; return; }
+      // For each group, count presence children
+      const promises = arr.map(g => db.ref('presence/' + g.id).once('value').then(pSnap=>{
+        const count = pSnap.exists() ? Object.keys(pSnap.val()).length : 0;
+        return { id: g.id, name: g.name, count };
+      }));
+      Promise.all(promises).then(results=>{
+        results.sort((a,b)=>b.count - a.count);
+        leaderboard.innerHTML = results.map(r=>`<div style="display:flex;justify-content:space-between;padding:8px;border-radius:6px;margin-bottom:6px;background:rgba(255,255,255,0.02)"><div><b>${escapeHtml(r.name)}</b><div class="small">${r.id}</div></div><div style="font-weight:700">${r.count}</div></div>`).join('');
+      });
+    });
+  }
+
+  // Escape helper
+  function escapeHtml(s){
+    return (s+'').replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  }
+
+  // auto-update leaderboard every 7s
+  setInterval(listenLeaderboard, 7000);
+
+  // cleanup on unload (just in case)
+  window.addEventListener('beforeunload', ()=> {
+    if (presenceRef) presenceRef.remove();
+  });
+  </script>
+</body>
+</html>
